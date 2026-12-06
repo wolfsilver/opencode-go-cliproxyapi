@@ -8,11 +8,24 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 
 	"opencode-go-cliproxyapi/internal/adapter/shared"
+	"opencode-go-cliproxyapi/internal/catalog"
 	"opencode-go-cliproxyapi/internal/errclass"
 	"opencode-go-cliproxyapi/internal/thinking"
 )
 
 type anthropicBlock = map[string]any
+
+func removeUnsupportedSampling(req map[string]json.RawMessage, sampling catalog.SamplingSupport) {
+	if !sampling.Temperature {
+		delete(req, "temperature")
+	}
+	if !sampling.TopP {
+		delete(req, "top_p")
+	}
+	if !sampling.TopK {
+		delete(req, "top_k")
+	}
+}
 
 func textBlock(text string) anthropicBlock {
 	return anthropicBlock{"type": "text", "text": text}
@@ -54,13 +67,22 @@ type messagesRequest struct {
 // Unknown formats are ClassUnsupported; malformed input is
 // ClassTranslation. Errors are descriptive and redacted — no silent loss.
 func BuildRequest(upstreamModel string, sourceFormat string, sourceBody []byte, ts *pluginapi.ThinkingSupport, tools ...*shared.ResponseTools) ([]byte, *errclass.Error) {
+	return BuildRequestWithSampling(upstreamModel, sourceFormat, sourceBody, ts, catalog.SamplingSupport{
+		Temperature: true,
+		TopP:        true,
+		TopK:        true,
+	}, tools...)
+}
+
+// BuildRequestWithSampling applies catalog-declared sampling capabilities.
+func BuildRequestWithSampling(upstreamModel string, sourceFormat string, sourceBody []byte, ts *pluginapi.ThinkingSupport, sampling catalog.SamplingSupport, tools ...*shared.ResponseTools) ([]byte, *errclass.Error) {
 	switch sourceFormat {
 	case "claude":
-		return passthroughClaude(upstreamModel, sourceBody)
+		return passthroughClaude(upstreamModel, sourceBody, sampling)
 	case "openai":
-		return fromChatCompletions(upstreamModel, sourceBody, ts)
+		return fromChatCompletions(upstreamModel, sourceBody, ts, sampling)
 	case "openai-response":
-		return fromResponses(upstreamModel, sourceBody, ts, shared.ResponseToolContext(tools))
+		return fromResponses(upstreamModel, sourceBody, ts, shared.ResponseToolContext(tools), sampling)
 	default:
 		return nil, shared.UnsupportedFormat(sourceFormat, EndpointPath)
 	}
@@ -73,7 +95,7 @@ func BuildRequest(upstreamModel string, sourceFormat string, sourceBody []byte, 
 // a text block, an absent system becomes a string. Non-text system content
 // is rejected descriptively, never dropped. Without system turns it is a
 // pure model rewrite with no other mutation.
-func passthroughClaude(upstreamModel string, sourceBody []byte) ([]byte, *errclass.Error) {
+func passthroughClaude(upstreamModel string, sourceBody []byte, sampling catalog.SamplingSupport) ([]byte, *errclass.Error) {
 	var req map[string]json.RawMessage
 	if err := json.Unmarshal(sourceBody, &req); err != nil {
 		return nil, errclass.Translation("malformed claude request JSON: " + err.Error())
@@ -81,9 +103,15 @@ func passthroughClaude(upstreamModel string, sourceBody []byte) ([]byte, *errcla
 	if req == nil {
 		return nil, errclass.Translation("malformed request body: JSON null is not a valid request")
 	}
+	removeUnsupportedSampling(req, sampling)
 	rawMsgs, ok := req["messages"]
 	if !ok || !shared.HasContent(rawMsgs) {
-		return shared.RewriteModelID(upstreamModel, sourceBody, "claude")
+		req["model"] = json.RawMessage(`"` + upstreamModel + `"`)
+		out, err := json.Marshal(req)
+		if err != nil {
+			return nil, errclass.Translation("model id cannot be represented as JSON")
+		}
+		return out, nil
 	}
 	var arr []json.RawMessage
 	if err := json.Unmarshal(rawMsgs, &arr); err != nil {
@@ -108,7 +136,12 @@ func passthroughClaude(upstreamModel string, sourceBody []byte) ([]byte, *errcla
 		}
 	}
 	if !hasSystem {
-		return shared.RewriteModelID(upstreamModel, sourceBody, "claude")
+		req["model"] = json.RawMessage(`"` + upstreamModel + `"`)
+		out, err := json.Marshal(req)
+		if err != nil {
+			return nil, errclass.Translation("model id cannot be represented as JSON")
+		}
+		return out, nil
 	}
 	var folded []string
 	kept := make([]json.RawMessage, 0, len(arr))
@@ -350,7 +383,7 @@ func applyThinking(req *messagesRequest, budget int64) {
 // Explicit omission policy (FR-005): fields with no Messages equivalent
 // (logprobs, frequency_penalty, n, ...) are omitted by struct selection;
 // everything representable is mapped or rejected descriptively.
-func fromChatCompletions(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupport) ([]byte, *errclass.Error) {
+func fromChatCompletions(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupport, sampling catalog.SamplingSupport) ([]byte, *errclass.Error) {
 	var src shared.ChatCompletionsRequest
 	if err := json.Unmarshal(body, &src); err != nil {
 		return nil, errclass.Translation("malformed openai request JSON: " + err.Error())
@@ -368,8 +401,14 @@ func fromChatCompletions(upstreamModel string, body []byte, ts *pluginapi.Thinki
 		Model:       upstreamModel,
 		MaxTokens:   shared.ClaudeMaxTokens(maxTokens),
 		Stream:      src.Stream,
-		Temperature: src.Temperature,
-		TopP:        src.TopP,
+		Temperature: nil,
+		TopP:        nil,
+	}
+	if sampling.Temperature {
+		req.Temperature = src.Temperature
+	}
+	if sampling.TopP {
+		req.TopP = src.TopP
 	}
 	stop, eErr := decodeStop(src.Stop)
 	if eErr != nil {
@@ -465,7 +504,7 @@ func fromChatCompletions(upstreamModel string, body []byte, ts *pluginapi.Thinki
 // map like Chat Completions messages, function_call/function_call_output
 // items map to tool_use/tool_result blocks, reasoning summaries are kept
 // as best-effort thinking blocks (signatures unavailable upstream).
-func fromResponses(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupport, tools *shared.ResponseTools) ([]byte, *errclass.Error) {
+func fromResponses(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupport, tools *shared.ResponseTools, sampling catalog.SamplingSupport) ([]byte, *errclass.Error) {
 	var src shared.ResponsesRequest
 	if err := json.Unmarshal(body, &src); err != nil {
 		return nil, errclass.Translation("malformed openai-response request JSON: " + err.Error())
@@ -479,8 +518,14 @@ func fromResponses(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupp
 		Model:       upstreamModel,
 		MaxTokens:   shared.ClaudeMaxTokens(maxTokens),
 		Stream:      src.Stream,
-		Temperature: src.Temperature,
-		TopP:        src.TopP,
+		Temperature: nil,
+		TopP:        nil,
+	}
+	if sampling.Temperature {
+		req.Temperature = src.Temperature
+	}
+	if sampling.TopP {
+		req.TopP = src.TopP
 	}
 
 	var system []string

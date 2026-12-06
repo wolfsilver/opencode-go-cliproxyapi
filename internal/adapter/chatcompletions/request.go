@@ -36,13 +36,22 @@ func AuthHeaders(key string) http.Header {
 // input is ClassTranslation. Errors are descriptive and redacted — no
 // silent loss of tools or reasoning controls.
 func BuildRequest(upstreamModel, sourceFormat string, sourceBody []byte, ts *pluginapi.ThinkingSupport, tools ...*shared.ResponseTools) ([]byte, *errclass.Error) {
+	return BuildRequestWithSampling(upstreamModel, sourceFormat, sourceBody, ts, catalog.SamplingSupport{
+		Temperature: true,
+		TopP:        true,
+		TopK:        true,
+	}, tools...)
+}
+
+// BuildRequestWithSampling applies catalog-declared sampling capabilities.
+func BuildRequestWithSampling(upstreamModel, sourceFormat string, sourceBody []byte, ts *pluginapi.ThinkingSupport, sampling catalog.SamplingSupport, tools ...*shared.ResponseTools) ([]byte, *errclass.Error) {
 	switch sourceFormat {
 	case "openai":
-		return buildOpenAIRequest(upstreamModel, sourceBody)
+		return buildOpenAIRequest(upstreamModel, sourceBody, sampling)
 	case "claude":
-		return claudeToChat(upstreamModel, sourceBody, ts)
+		return claudeToChat(upstreamModel, sourceBody, ts, sampling)
 	case "openai-response":
-		return responsesToChat(upstreamModel, sourceBody, ts, shared.ResponseToolContext(tools))
+		return responsesToChat(upstreamModel, sourceBody, ts, sampling, shared.ResponseToolContext(tools))
 	default:
 		return nil, shared.UnsupportedFormat(sourceFormat, EndpointPath)
 	}
@@ -52,13 +61,22 @@ func BuildRequest(upstreamModel, sourceFormat string, sourceBody []byte, ts *plu
 // body to upstreamModel, normalizes role:"developer" messages to role:"system",
 // and strips any malformed top-level thinking object. DeepSeek models fail if
 // thinking lacks a valid string type field or if messages contain role:"developer".
-func buildOpenAIRequest(upstreamModel string, body []byte) ([]byte, *errclass.Error) {
+func buildOpenAIRequest(upstreamModel string, body []byte, sampling catalog.SamplingSupport) ([]byte, *errclass.Error) {
 	var req map[string]json.RawMessage
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, errclass.Translation("malformed openai request JSON: " + err.Error())
 	}
 	if req == nil {
 		return nil, errclass.Translation("malformed request body: JSON null is not a valid request")
+	}
+	if !sampling.Temperature {
+		delete(req, "temperature")
+	}
+	if !sampling.TopP {
+		delete(req, "top_p")
+	}
+	if !sampling.TopK {
+		delete(req, "top_k")
 	}
 	rawThinking, hasThinking := req["thinking"]
 	validThinking := hasThinking && isValidThinking(rawThinking)
@@ -179,7 +197,7 @@ type claudeBlock = map[string]any
 // budget maps to a capability-aware reasoning_effort via
 // thinking.EffortFromBudget. Decoding is owned entirely by the shared
 // Claude-request kernel; only target-shape rendering stays local.
-func claudeToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupport) ([]byte, *errclass.Error) {
+func claudeToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupport, sampling catalog.SamplingSupport) ([]byte, *errclass.Error) {
 	src, eErr := shared.DecodeClaudeMessages(body)
 	if eErr != nil {
 		return nil, eErr
@@ -187,8 +205,14 @@ func claudeToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSuppo
 	out := &ccRequest{
 		Model:       upstreamModel,
 		Stream:      src.Stream,
-		Temperature: src.Temperature,
-		TopP:        src.TopP,
+		Temperature: nil,
+		TopP:        nil,
+	}
+	if sampling.Temperature {
+		out.Temperature = src.Temperature
+	}
+	if sampling.TopP {
+		out.TopP = src.TopP
 	}
 	out.MaxTokens = &src.MaxTokens
 	if len(src.StopSequences) > 0 {
@@ -357,7 +381,7 @@ func claudeAssistantMessage(m *shared.ClaudeMessageRecord) (*ccMessage, *errclas
 // same field), and max_output_tokens maps to max_tokens. Historical
 // reasoning emitted by this adapter is restored to reasoning_content.
 // Foreign summaries and encrypted reasoning remain opaque.
-func responsesToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupport, tools *shared.ResponseTools) ([]byte, *errclass.Error) {
+func responsesToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupport, sampling catalog.SamplingSupport, tools *shared.ResponseTools) ([]byte, *errclass.Error) {
 	var src shared.ResponsesRequest
 	if err := json.Unmarshal(body, &src); err != nil {
 		return nil, errclass.Translation("malformed openai-response request JSON: " + err.Error())
@@ -365,9 +389,15 @@ func responsesToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSu
 	out := &ccRequest{
 		Model:             upstreamModel,
 		Stream:            src.Stream,
-		Temperature:       src.Temperature,
-		TopP:              src.TopP,
+		Temperature:       nil,
+		TopP:              nil,
 		ParallelToolCalls: src.ParallelToolCalls,
+	}
+	if sampling.Temperature {
+		out.Temperature = src.Temperature
+	}
+	if sampling.TopP {
+		out.TopP = src.TopP
 	}
 	if src.MaxOutputTokens != nil && *src.MaxOutputTokens > 0 {
 		out.MaxTokens = src.MaxOutputTokens

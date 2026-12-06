@@ -98,7 +98,7 @@ func (m *Manager) handleExecute(request []byte) ([]byte, error) {
 		return classEnvelope(eErr), nil
 	}
 	debugTrace("executor session mode=%s source_format=%s x_opencode_session=%s fallback=%t", "non-stream", req.SourceFormat, sessionID, sessionID == emptyOpenCodeSessionID)
-	upstreamBody, eErr := buildUpstreamRequest(res.rec.Protocol, res.rec.UpstreamID, req.SourceFormat, req.OriginalRequest, res.rec.Thinking, &res.tools)
+	upstreamBody, eErr := buildUpstreamRequest(res.rec.Protocol, res.rec.UpstreamID, req.SourceFormat, req.OriginalRequest, res.rec.Thinking, res.rec.Sampling, &res.tools)
 	if eErr != nil {
 		return classEnvelope(eErr), nil
 	}
@@ -133,14 +133,14 @@ func (m *Manager) handleExecute(request []byte) ([]byte, error) {
 	return okEnvelope(pluginapi.ExecutorResponse{Payload: converted, Headers: resp.Headers}), nil
 }
 
-func buildUpstreamRequest(route catalog.Route, upstreamModel, sourceFormat string, sourceBody []byte, ts *pluginapi.ThinkingSupport, tools ...*shared.ResponseTools) ([]byte, *errclass.Error) {
+func buildUpstreamRequest(route catalog.Route, upstreamModel, sourceFormat string, sourceBody []byte, ts *pluginapi.ThinkingSupport, sampling catalog.SamplingSupport, tools ...*shared.ResponseTools) ([]byte, *errclass.Error) {
 	switch route {
 	case catalog.RouteChatCompletions:
-		return chatcompletions.BuildRequest(upstreamModel, sourceFormat, sourceBody, ts, tools...)
+		return chatcompletions.BuildRequestWithSampling(upstreamModel, sourceFormat, sourceBody, ts, sampling, tools...)
 	case catalog.RouteMessages:
-		return messages.BuildRequest(upstreamModel, sourceFormat, sourceBody, ts, tools...)
+		return messages.BuildRequestWithSampling(upstreamModel, sourceFormat, sourceBody, ts, sampling, tools...)
 	case catalog.RouteResponses:
-		return responses.BuildRequest(upstreamModel, sourceFormat, sourceBody, ts, tools...)
+		return responses.BuildRequestWithSampling(upstreamModel, sourceFormat, sourceBody, ts, sampling, tools...)
 	}
 	return nil, errclass.Translation("unsupported route")
 }
@@ -365,7 +365,7 @@ func (m *Manager) executeStream(req executorRequest) ([]byte, error) {
 		return classEnvelope(eErr), nil
 	}
 	debugTrace("executor session mode=%s source_format=%s x_opencode_session=%s fallback=%t", "stream", req.SourceFormat, sessionID, sessionID == emptyOpenCodeSessionID)
-	upstreamBody, eErr := buildUpstreamRequest(res.rec.Protocol, res.rec.UpstreamID, req.SourceFormat, req.OriginalRequest, res.rec.Thinking, &res.tools)
+	upstreamBody, eErr := buildUpstreamRequest(res.rec.Protocol, res.rec.UpstreamID, req.SourceFormat, req.OriginalRequest, res.rec.Thinking, res.rec.Sampling, &res.tools)
 	if eErr != nil {
 		return classEnvelope(eErr), nil
 	}

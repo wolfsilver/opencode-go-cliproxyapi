@@ -26,6 +26,36 @@ import (
 // EndpointPath is the upstream endpoint path for the Responses route (FR-004).
 var EndpointPath = catalog.RouteResponses.EndpointPath()
 
+func removeUnsupportedResponsesSampling(raw map[string]json.RawMessage, sampling catalog.SamplingSupport) {
+	if !sampling.Temperature {
+		delete(raw, "temperature")
+	}
+	if !sampling.TopP {
+		delete(raw, "top_p")
+	}
+	if !sampling.TopK {
+		delete(raw, "top_k")
+	}
+}
+
+func rewriteResponsesWithSampling(upstreamModel string, sourceBody []byte, sampling catalog.SamplingSupport) ([]byte, *errclass.Error) {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(sourceBody, &raw); err != nil {
+		return nil, errclass.Translation("malformed openai-response request JSON: " + err.Error())
+	}
+	if raw == nil {
+		return nil, errclass.Translation("malformed request body: JSON null is not a valid request")
+	}
+	removeUnsupportedResponsesSampling(raw, sampling)
+	model, _ := json.Marshal(upstreamModel)
+	raw["model"] = model
+	out, err := json.Marshal(raw)
+	if err != nil {
+		return nil, errclass.Translation("model id cannot be represented as JSON")
+	}
+	return out, nil
+}
+
 // BuildRequest translates an inbound request body from sourceFormat
 // ("openai" Chat Completions, "claude" Anthropic Messages,
 // "openai-response" native Responses passthrough) into a Responses body
@@ -36,16 +66,25 @@ var EndpointPath = catalog.RouteResponses.EndpointPath()
 // Unknown formats are ClassUnsupported; malformed input is
 // ClassTranslation; messages are descriptive and redacted.
 func BuildRequest(upstreamModel string, sourceFormat string, sourceBody []byte, ts *pluginapi.ThinkingSupport, tools ...*shared.ResponseTools) ([]byte, *errclass.Error) {
+	return BuildRequestWithSampling(upstreamModel, sourceFormat, sourceBody, ts, catalog.SamplingSupport{
+		Temperature: true,
+		TopP:        true,
+		TopK:        true,
+	}, tools...)
+}
+
+// BuildRequestWithSampling applies catalog-declared sampling capabilities.
+func BuildRequestWithSampling(upstreamModel string, sourceFormat string, sourceBody []byte, ts *pluginapi.ThinkingSupport, sampling catalog.SamplingSupport, tools ...*shared.ResponseTools) ([]byte, *errclass.Error) {
 	switch sourceFormat {
 	case "openai-response":
 		if !strings.HasPrefix(strings.ToLower(upstreamModel), "gpt") {
-			return fromResponsesNormalized(upstreamModel, sourceBody, tools...)
+			return fromResponsesNormalized(upstreamModel, sourceBody, sampling, tools...)
 		}
-		return shared.RewriteModelID(upstreamModel, sourceBody, "openai-response")
+		return rewriteResponsesWithSampling(upstreamModel, sourceBody, sampling)
 	case "openai":
-		return fromChatCompletions(upstreamModel, sourceBody, ts)
+		return fromChatCompletions(upstreamModel, sourceBody, ts, sampling)
 	case "claude":
-		return fromClaudeMessages(upstreamModel, sourceBody, ts)
+		return fromClaudeMessages(upstreamModel, sourceBody, ts, sampling)
 	default:
 		return nil, shared.UnsupportedFormat(sourceFormat, EndpointPath)
 	}
@@ -57,7 +96,7 @@ func BuildRequest(upstreamModel string, sourceFormat string, sourceBody []byte, 
 // strips search_content_types from web_search tools (the OpenCode Go
 // native Responses server only allows it on web_search_preview). Unknown
 // top-level fields pass through via the raw map.
-func fromResponsesNormalized(upstreamModel string, sourceBody []byte, tools ...*shared.ResponseTools) ([]byte, *errclass.Error) {
+func fromResponsesNormalized(upstreamModel string, sourceBody []byte, sampling catalog.SamplingSupport, tools ...*shared.ResponseTools) ([]byte, *errclass.Error) {
 	var src shared.ResponsesRequest
 	if err := json.Unmarshal(sourceBody, &src); err != nil {
 		return nil, errclass.Translation("invalid Responses request body: malformed JSON")
@@ -70,6 +109,7 @@ func fromResponsesNormalized(upstreamModel string, sourceBody []byte, tools ...*
 	if raw == nil {
 		return nil, errclass.Translation("invalid Responses request body: malformed JSON")
 	}
+	removeUnsupportedResponsesSampling(raw, sampling)
 
 	// Verbatim raw input preservation: decode input as raw messages so
 	// unmodeled fields (web_search_call action/status, reasoning
@@ -297,7 +337,7 @@ func contentParts(raw json.RawMessage, role string) ([]map[string]any, *errclass
 // equivalent (logprobs, frequency_penalty, presence_penalty, n, seed,
 // response_format, logit_bias) via struct selection. Tool calls and
 // reasoning controls are never dropped silently.
-func fromChatCompletions(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupport) ([]byte, *errclass.Error) {
+func fromChatCompletions(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupport, sampling catalog.SamplingSupport) ([]byte, *errclass.Error) {
 	var src shared.ChatCompletionsRequest
 	if err := json.Unmarshal(body, &src); err != nil {
 		return nil, errclass.Translation("malformed openai request JSON: " + err.Error())
@@ -305,9 +345,15 @@ func fromChatCompletions(upstreamModel string, body []byte, ts *pluginapi.Thinki
 	req := &responsesEnvelope{
 		Model:             upstreamModel,
 		Stream:            src.Stream,
-		Temperature:       src.Temperature,
-		TopP:              src.TopP,
+		Temperature:       nil,
+		TopP:              nil,
 		ParallelToolCalls: src.ParallelToolCalls,
+	}
+	if sampling.Temperature {
+		req.Temperature = src.Temperature
+	}
+	if sampling.TopP {
+		req.TopP = src.TopP
 	}
 	kind, tcName, eErr := shared.DecodeToolChoice(src.ToolChoice)
 	if eErr != nil {
@@ -453,7 +499,7 @@ func reasoningEffortFor(effort string, ts *pluginapi.ThinkingSupport) (string, b
 // silently lost (FR-005). The tool_result is_error flag has no Responses
 // field and is preserved as an "[error] " marker in the output text rather
 // than lost silently.
-func fromClaudeMessages(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupport) ([]byte, *errclass.Error) {
+func fromClaudeMessages(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupport, sampling catalog.SamplingSupport) ([]byte, *errclass.Error) {
 	src, eErr := shared.DecodeClaudeMessages(body)
 	if eErr != nil {
 		return nil, eErr
@@ -462,8 +508,14 @@ func fromClaudeMessages(upstreamModel string, body []byte, ts *pluginapi.Thinkin
 		Model:           upstreamModel,
 		MaxOutputTokens: &src.MaxTokens,
 		Stream:          src.Stream,
-		Temperature:     src.Temperature,
-		TopP:            src.TopP,
+		Temperature:     nil,
+		TopP:            nil,
+	}
+	if sampling.Temperature {
+		req.Temperature = src.Temperature
+	}
+	if sampling.TopP {
+		req.TopP = src.TopP
 	}
 	req.ToolChoice = respToolChoice(src.ToolChoiceKind, src.ToolChoiceName)
 	if effort := src.OutputConfig.NormalizedEffort(); effort != "" {

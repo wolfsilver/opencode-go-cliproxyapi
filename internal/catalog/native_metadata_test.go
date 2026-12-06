@@ -15,7 +15,7 @@ import (
 const nativeCatalog = `{"data":[
 {"id":"glm-5.3","name":"GLM-5.3","limit":{"context":204800,"output":131072},
  "modalities":{"input":["text","image"],"output":["text"]},
- "capabilities":{"reasoning":true,"tool_call":true},"cost":{"input":1,"output":3},
+ "capabilities":{"reasoning":true,"tool_call":true,"temperature":false,"top_p":true,"top_k":false},"cost":{"input":1,"output":3},
  "api":{"url":"https://example.invalid/v1","npm":"@ai-sdk/openai-compatible"}},
 {"id":"kimi-k3","context_length":131072,"max_output_tokens":8192,"input_modes":["text"],"output_modes":["text"]},
 {"id":"qwen3.7-max","limit":{"context":262144,"output":65536},"context_length":1,"max_output_tokens":2,
@@ -65,6 +65,9 @@ func TestNativeNestedMetadata(t *testing.T) {
 	glm := findModel(t, models, "glm-5.3")
 	if glm.Thinking != nil {
 		t.Errorf("capabilities.reasoning must not synthesize thinking support: %+v", glm.Thinking)
+	}
+	if glm.Sampling.Temperature || !glm.Sampling.TopP || glm.Sampling.TopK {
+		t.Errorf("sampling capabilities not preserved: %+v", glm.Sampling)
 	}
 	if glm.EndpointPath != "/v1/chat/completions" || glm.Protocol != RouteChatCompletions {
 		t.Errorf("native api metadata must not affect routing: %+v", glm)

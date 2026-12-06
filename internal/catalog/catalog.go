@@ -72,6 +72,16 @@ type ModelRecord struct {
 	InputModes   []string
 	OutputModes  []string
 	Thinking     *pluginapi.ThinkingSupport
+	Sampling     SamplingSupport
+}
+
+// SamplingSupport is the model-level support returned by the catalog for
+// sampling controls. Missing fields and explicit false values both mean the
+// control is unsupported and must be omitted from translated requests.
+type SamplingSupport struct {
+	Temperature bool
+	TopP        bool
+	TopK        bool
 }
 
 // UnsupportedModel is a discovered model excluded from the routable set,
@@ -93,19 +103,26 @@ type HostClient interface {
 // json tags. Modality metadata accepts both flat spellings and the current
 // native nested limit/modalities objects (see nativeMetadata).
 type rawModel struct {
-	ID               string       `json:"id"`
-	DisplayName      string       `json:"display_name"`
-	ContextLength    int64        `json:"context_length"`
-	MaxOutputTokens  int64        `json:"max_output_tokens"`
-	InputModes       []string     `json:"input_modes"`
-	OutputModes      []string     `json:"output_modes"`
-	InputModalities  []string     `json:"input_modalities"`
-	OutputModalities []string     `json:"output_modalities"`
-	Thinking         *rawThinking `json:"thinking"`
+	ID               string          `json:"id"`
+	DisplayName      string          `json:"display_name"`
+	ContextLength    int64           `json:"context_length"`
+	MaxOutputTokens  int64           `json:"max_output_tokens"`
+	InputModes       []string        `json:"input_modes"`
+	OutputModes      []string        `json:"output_modes"`
+	InputModalities  []string        `json:"input_modalities"`
+	OutputModalities []string        `json:"output_modalities"`
+	Thinking         *rawThinking    `json:"thinking"`
+	Capabilities     rawCapabilities `json:"capabilities"`
 	// Current OpenCode Go metadata nests limits and modalities. Kept raw so
 	// one malformed object is diagnosed instead of failing the catalog.
 	Limit      json.RawMessage `json:"limit"`
 	Modalities json.RawMessage `json:"modalities"`
+}
+
+type rawCapabilities struct {
+	Temperature *bool `json:"temperature"`
+	TopP        *bool `json:"top_p"`
+	TopK        *bool `json:"top_k"`
 }
 
 // rawThinking tolerantly decodes the optional per-model thinking object;
@@ -126,6 +143,7 @@ var prefixRoutes = []struct {
 	prefix string
 	route  Route
 }{
+	{"claude", RouteMessages},
 	{"muse-spark", RouteResponses},
 	{"deepseek", RouteChatCompletions},
 	{"minimax", RouteMessages},
@@ -320,6 +338,7 @@ func (m *Manager) swap(entries []rawModel, extraWarns ...string) {
 			InputModes:   meta.inputModes,
 			OutputModes:  meta.outputModes,
 			Thinking:     normalizeThinking(e.Thinking),
+			Sampling:     normalizeSampling(e.Capabilities),
 		}
 		// With a prefix enabled, one record's PublicID can equal another
 		// record's UpstreamID (upstream "foo" and "opencode-go/foo" both
@@ -500,6 +519,20 @@ func normalizeThinking(rt *rawThinking) *pluginapi.ThinkingSupport {
 		t.Levels = append([]string(nil), rt.Levels...)
 	}
 	return t
+}
+
+func normalizeSampling(rc rawCapabilities) SamplingSupport {
+	s := SamplingSupport{}
+	if rc.Temperature != nil {
+		s.Temperature = *rc.Temperature
+	}
+	if rc.TopP != nil {
+		s.TopP = *rc.TopP
+	}
+	if rc.TopK != nil {
+		s.TopK = *rc.TopK
+	}
+	return s
 }
 
 // Models returns the routable snapshot (FR-003 identity fields). The slice

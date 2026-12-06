@@ -110,7 +110,8 @@ func TestRefreshSuccess(t *testing.T) {
 	body := `{"data":[
 		{"id":"gpt-5.6-luna"},
 		{"id":"glm-5.2"},
-		{"id":"minimax-m3"}
+		{"id":"minimax-m3"},
+		{"id":"claude-haiku-5-5"}
 	]}`
 	cfg := testCfg()
 	cfg.RouteOverrides = map[string]config.RouteOverride{
@@ -140,6 +141,10 @@ func TestRefreshSuccess(t *testing.T) {
 	mm := findModel(t, models, "minimax-m3")
 	if mm.DisplayName != "minimax-m3" || mm.Protocol != RouteMessages {
 		t.Errorf("minimax wrong: %+v", mm)
+	}
+	claude := findModel(t, models, "claude-haiku-5-5")
+	if claude.Protocol != RouteMessages || claude.EndpointPath != "/v1/messages" {
+		t.Errorf("claude wrong: %+v", claude)
 	}
 
 	if len(m.Unsupported()) != 0 || len(m.Warnings()) != 1 ||
