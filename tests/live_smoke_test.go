@@ -119,6 +119,30 @@ func TestLiveSmokeSuite(t *testing.T) {
 			buildReq:   buildResponsesRequest,
 			verifyResp: verifyResponsesNonStream,
 		},
+		{
+			name:       "NonStream_Chat_Claude",
+			clientPath: "/v1/chat/completions",
+			model:      modelID("claude-haiku-5-5"),
+			stream:     false,
+			buildReq:   buildChatRequest,
+			verifyResp: verifyChatNonStream,
+		},
+		{
+			name:       "NonStream_Messages_Claude",
+			clientPath: "/v1/messages",
+			model:      modelID("claude-haiku-5-5"),
+			stream:     false,
+			buildReq:   buildMessagesRequest,
+			verifyResp: verifyMessagesNonStream,
+		},
+		{
+			name:       "NonStream_Responses_Claude",
+			clientPath: "/v1/responses",
+			model:      modelID("claude-haiku-5-5"),
+			stream:     false,
+			buildReq:   buildResponsesRequest,
+			verifyResp: verifyResponsesNonStream,
+		},
 
 		// ---- Streaming Tests (3x3 = 9) ----
 		{
@@ -193,6 +217,30 @@ func TestLiveSmokeSuite(t *testing.T) {
 			buildReq:   buildResponsesRequest,
 			verifyResp: verifyResponsesStream,
 		},
+		{
+			name:       "Stream_Chat_Claude",
+			clientPath: "/v1/chat/completions",
+			model:      modelID("claude-haiku-5-5"),
+			stream:     true,
+			buildReq:   buildChatRequest,
+			verifyResp: verifyChatStream,
+		},
+		{
+			name:       "Stream_Messages_Claude",
+			clientPath: "/v1/messages",
+			model:      modelID("claude-haiku-5-5"),
+			stream:     true,
+			buildReq:   buildMessagesRequest,
+			verifyResp: verifyMessagesStream,
+		},
+		{
+			name:       "Stream_Responses_Claude",
+			clientPath: "/v1/responses",
+			model:      modelID("claude-haiku-5-5"),
+			stream:     true,
+			buildReq:   buildResponsesRequest,
+			verifyResp: verifyResponsesStream,
+		},
 	}
 
 	client := &http.Client{Timeout: 60 * time.Second}
@@ -232,6 +280,11 @@ func buildChatRequest(t *testing.T, model string, stream bool) (*http.Request, e
 		},
 		"max_tokens": 16,
 	}
+	if strings.Contains(model, "claude") {
+		payload["temperature"] = 0.7
+		payload["top_p"] = 0.9
+		payload["top_k"] = 40
+	}
 	if stream {
 		payload["stream"] = true
 	}
@@ -253,6 +306,11 @@ func buildMessagesRequest(t *testing.T, model string, stream bool) (*http.Reques
 		},
 		"max_tokens": 16,
 	}
+	if strings.Contains(model, "claude") {
+		payload["temperature"] = 0.7
+		payload["top_p"] = 0.9
+		payload["top_k"] = 40
+	}
 	if stream {
 		payload["stream"] = true
 	}
@@ -272,6 +330,11 @@ func buildResponsesRequest(t *testing.T, model string, stream bool) (*http.Reque
 		"model":             model,
 		"input":             "hi",
 		"max_output_tokens": 16,
+	}
+	if strings.Contains(model, "claude") {
+		payload["temperature"] = 0.7
+		payload["top_p"] = 0.9
+		payload["top_k"] = 40
 	}
 	if stream {
 		payload["stream"] = true

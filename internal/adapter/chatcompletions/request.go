@@ -69,13 +69,23 @@ func buildOpenAIRequest(upstreamModel string, body []byte, sampling catalog.Samp
 	if req == nil {
 		return nil, errclass.Translation("malformed request body: JSON null is not a valid request")
 	}
+	samplingModified := false
 	if !sampling.Temperature {
+		if _, ok := req["temperature"]; ok {
+			samplingModified = true
+		}
 		delete(req, "temperature")
 	}
 	if !sampling.TopP {
+		if _, ok := req["top_p"]; ok {
+			samplingModified = true
+		}
 		delete(req, "top_p")
 	}
 	if !sampling.TopK {
+		if _, ok := req["top_k"]; ok {
+			samplingModified = true
+		}
 		delete(req, "top_k")
 	}
 	rawThinking, hasThinking := req["thinking"]
@@ -102,7 +112,7 @@ func buildOpenAIRequest(upstreamModel string, body []byte, sampling catalog.Samp
 			}
 		}
 	}
-	if raw, ok := req["model"]; ok && string(raw) == `"`+upstreamModel+`"` && (validThinking || !hasThinking) && !msgsModified {
+	if raw, ok := req["model"]; ok && string(raw) == `"`+upstreamModel+`"` && (validThinking || !hasThinking) && !msgsModified && !samplingModified {
 		return body, nil
 	}
 	req["model"] = json.RawMessage(`"` + upstreamModel + `"`)

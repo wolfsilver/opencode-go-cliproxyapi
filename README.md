@@ -29,6 +29,7 @@ This plugin exposes OpenCode Go as a single provider (`opencode-go`) backed by a
   - Anthropic Messages (`/v1/messages`)
   - OpenAI Responses (`/v1/responses`)
 - **Thinking & Reasoning Support**: Maps reasoning effort across supported client and upstream formats.
+- **Claude & Sampling Capabilities**: Routes Claude-family models through the Anthropic Messages protocol and removes unsupported `temperature`, `top_p`, or `top_k` parameters according to each model's catalog capabilities.
 - **Dynamic Catalog Discovery**: Fetches remote model catalogs with local fallback and custom route overrides.
 - **Multi-Key Auth Scheduling**: Pools multiple API keys with CLIProxyAPI's native scheduler for rotation, retries, and error cooldowns across all protocols.
 - **Native quotas**: Rolling, weekly, and monthly quotas use CLIProxyAPI's generic quota endpoints and the selected credential. The separate plugin page is removed.

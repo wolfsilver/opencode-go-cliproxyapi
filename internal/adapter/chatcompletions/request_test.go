@@ -8,6 +8,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	"opencode-go-cliproxyapi/internal/adapter/shared"
+	"opencode-go-cliproxyapi/internal/catalog"
 	"opencode-go-cliproxyapi/internal/errclass"
 )
 
@@ -27,6 +28,28 @@ func mustBuild(t *testing.T, sourceFormat, body string, ts *pluginapi.ThinkingSu
 	t.Helper()
 	out, eErr := BuildRequest("m", sourceFormat, []byte(body), ts)
 	return decodeOut(t, out, eErr)
+}
+
+func TestBuildRequestDropsUnsupportedSampling(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		format string
+		body   string
+	}{
+		{"chat", "openai", `{"model":"claude-haiku-5-5","messages":[],"temperature":0.7,"top_p":0.9,"top_k":40}`},
+		{"messages", "claude", `{"model":"claude-haiku-5-5","messages":[{"role":"user","content":"hi"}],"temperature":0.7,"top_p":0.9,"top_k":40}`},
+		{"responses", "openai-response", `{"model":"claude-haiku-5-5","input":"hi","temperature":0.7,"top_p":0.9,"top_k":40}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, eErr := BuildRequestWithSampling("claude-haiku-5-5", tc.format, []byte(tc.body), nil, catalog.SamplingSupport{})
+			m := decodeOut(t, out, eErr)
+			for _, key := range []string{"temperature", "top_p", "top_k"} {
+				if _, ok := m[key]; ok {
+					t.Errorf("%s must be dropped for unsupported model", key)
+				}
+			}
+		})
+	}
 }
 
 func TestAuthHeaders(t *testing.T) {
