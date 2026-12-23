@@ -16,13 +16,13 @@ import (
 type anthropicBlock = map[string]any
 
 func removeUnsupportedSampling(req map[string]json.RawMessage, sampling catalog.SamplingSupport) {
-	if !sampling.Temperature {
+	if !sampling.AllowsTemperature() {
 		delete(req, "temperature")
 	}
-	if !sampling.TopP {
+	if !sampling.AllowsTopP() {
 		delete(req, "top_p")
 	}
-	if !sampling.TopK {
+	if !sampling.AllowsTopK() {
 		delete(req, "top_k")
 	}
 }
@@ -67,11 +67,7 @@ type messagesRequest struct {
 // Unknown formats are ClassUnsupported; malformed input is
 // ClassTranslation. Errors are descriptive and redacted — no silent loss.
 func BuildRequest(upstreamModel string, sourceFormat string, sourceBody []byte, ts *pluginapi.ThinkingSupport, tools ...*shared.ResponseTools) ([]byte, *errclass.Error) {
-	return BuildRequestWithSampling(upstreamModel, sourceFormat, sourceBody, ts, catalog.SamplingSupport{
-		Temperature: true,
-		TopP:        true,
-		TopK:        true,
-	}, tools...)
+	return BuildRequestWithSampling(upstreamModel, sourceFormat, sourceBody, ts, catalog.SamplingSupport{}, tools...)
 }
 
 // BuildRequestWithSampling applies catalog-declared sampling capabilities.
@@ -404,10 +400,10 @@ func fromChatCompletions(upstreamModel string, body []byte, ts *pluginapi.Thinki
 		Temperature: nil,
 		TopP:        nil,
 	}
-	if sampling.Temperature {
+	if sampling.AllowsTemperature() {
 		req.Temperature = src.Temperature
 	}
-	if sampling.TopP {
+	if sampling.AllowsTopP() {
 		req.TopP = src.TopP
 	}
 	stop, eErr := decodeStop(src.Stop)
@@ -521,10 +517,10 @@ func fromResponses(upstreamModel string, body []byte, ts *pluginapi.ThinkingSupp
 		Temperature: nil,
 		TopP:        nil,
 	}
-	if sampling.Temperature {
+	if sampling.AllowsTemperature() {
 		req.Temperature = src.Temperature
 	}
-	if sampling.TopP {
+	if sampling.AllowsTopP() {
 		req.TopP = src.TopP
 	}
 

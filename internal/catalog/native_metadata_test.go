@@ -73,8 +73,11 @@ func TestNativeNestedMetadata(t *testing.T) {
 	if glm.Thinking != nil {
 		t.Errorf("capabilities.reasoning must not synthesize thinking support: %+v", glm.Thinking)
 	}
-	if glm.Sampling.Temperature || !glm.Sampling.TopP || glm.Sampling.TopK {
+	if glm.Sampling.AllowsTemperature() || !glm.Sampling.AllowsTopP() || glm.Sampling.AllowsTopK() {
 		t.Errorf("sampling capabilities not preserved: %+v", glm.Sampling)
+	}
+	if kimi := findModel(t, models, "kimi-k3"); kimi.Sampling.Temperature != nil || kimi.Sampling.TopP != nil || kimi.Sampling.TopK != nil || !kimi.Sampling.AllowsTemperature() {
+		t.Errorf("undeclared sampling must stay nil and allowed: %+v", kimi.Sampling)
 	}
 	if glm.EndpointPath != "/v1/chat/completions" || glm.Protocol != RouteChatCompletions {
 		t.Errorf("native api metadata must not affect routing: %+v", glm)

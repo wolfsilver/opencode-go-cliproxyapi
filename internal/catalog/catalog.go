@@ -77,12 +77,26 @@ type ModelRecord struct {
 }
 
 // SamplingSupport is the model-level support returned by the catalog for
-// sampling controls. Missing fields and explicit false values both mean the
+// sampling controls. A nil field means the catalog did not declare the
+// control, so client values are forwarded; only an explicit false means the
 // control is unsupported and must be omitted from translated requests.
 type SamplingSupport struct {
-	Temperature bool
-	TopP        bool
-	TopK        bool
+	Temperature *bool
+	TopP        *bool
+	TopK        *bool
+}
+
+// AllowsTemperature reports whether temperature may be forwarded.
+func (s SamplingSupport) AllowsTemperature() bool { return sampleAllowed(s.Temperature) }
+
+// AllowsTopP reports whether top_p may be forwarded.
+func (s SamplingSupport) AllowsTopP() bool { return sampleAllowed(s.TopP) }
+
+// AllowsTopK reports whether top_k may be forwarded.
+func (s SamplingSupport) AllowsTopK() bool { return sampleAllowed(s.TopK) }
+
+func sampleAllowed(declared *bool) bool {
+	return declared == nil || *declared
 }
 
 // UnsupportedModel is a discovered model excluded from the routable set,
@@ -548,17 +562,7 @@ func normalizeThinking(rt *rawThinking) *pluginapi.ThinkingSupport {
 }
 
 func normalizeSampling(rc rawCapabilities) SamplingSupport {
-	s := SamplingSupport{}
-	if rc.Temperature != nil {
-		s.Temperature = *rc.Temperature
-	}
-	if rc.TopP != nil {
-		s.TopP = *rc.TopP
-	}
-	if rc.TopK != nil {
-		s.TopK = *rc.TopK
-	}
-	return s
+	return SamplingSupport{Temperature: rc.Temperature, TopP: rc.TopP, TopK: rc.TopK}
 }
 
 // Models returns the routable snapshot (FR-003 identity fields). The slice

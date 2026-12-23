@@ -36,11 +36,7 @@ func AuthHeaders(key string) http.Header {
 // input is ClassTranslation. Errors are descriptive and redacted — no
 // silent loss of tools or reasoning controls.
 func BuildRequest(upstreamModel, sourceFormat string, sourceBody []byte, ts *pluginapi.ThinkingSupport, tools ...*shared.ResponseTools) ([]byte, *errclass.Error) {
-	return BuildRequestWithSampling(upstreamModel, sourceFormat, sourceBody, ts, catalog.SamplingSupport{
-		Temperature: true,
-		TopP:        true,
-		TopK:        true,
-	}, tools...)
+	return BuildRequestWithSampling(upstreamModel, sourceFormat, sourceBody, ts, catalog.SamplingSupport{}, tools...)
 }
 
 // BuildRequestWithSampling applies catalog-declared sampling capabilities.
@@ -70,19 +66,19 @@ func buildOpenAIRequest(upstreamModel string, body []byte, sampling catalog.Samp
 		return nil, errclass.Translation("malformed request body: JSON null is not a valid request")
 	}
 	samplingModified := false
-	if !sampling.Temperature {
+	if !sampling.AllowsTemperature() {
 		if _, ok := req["temperature"]; ok {
 			samplingModified = true
 		}
 		delete(req, "temperature")
 	}
-	if !sampling.TopP {
+	if !sampling.AllowsTopP() {
 		if _, ok := req["top_p"]; ok {
 			samplingModified = true
 		}
 		delete(req, "top_p")
 	}
-	if !sampling.TopK {
+	if !sampling.AllowsTopK() {
 		if _, ok := req["top_k"]; ok {
 			samplingModified = true
 		}
@@ -218,10 +214,10 @@ func claudeToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSuppo
 		Temperature: nil,
 		TopP:        nil,
 	}
-	if sampling.Temperature {
+	if sampling.AllowsTemperature() {
 		out.Temperature = src.Temperature
 	}
-	if sampling.TopP {
+	if sampling.AllowsTopP() {
 		out.TopP = src.TopP
 	}
 	out.MaxTokens = &src.MaxTokens
@@ -403,10 +399,10 @@ func responsesToChat(upstreamModel string, body []byte, ts *pluginapi.ThinkingSu
 		TopP:              nil,
 		ParallelToolCalls: src.ParallelToolCalls,
 	}
-	if sampling.Temperature {
+	if sampling.AllowsTemperature() {
 		out.Temperature = src.Temperature
 	}
-	if sampling.TopP {
+	if sampling.AllowsTopP() {
 		out.TopP = src.TopP
 	}
 	if src.MaxOutputTokens != nil && *src.MaxOutputTokens > 0 {

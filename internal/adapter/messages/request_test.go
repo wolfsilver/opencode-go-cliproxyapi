@@ -24,13 +24,16 @@ func decodeReq(t *testing.T, body []byte) map[string]any {
 	return m
 }
 
+const claudeSamplingBody = `{"model":"client-model","messages":[{"role":"user","content":"hi"}],"temperature":0.7,"top_p":0.9,"top_k":40}`
+
 func TestBuildRequestClaudeDropsUnsupportedSampling(t *testing.T) {
+	no := false
 	out, eErr := BuildRequestWithSampling(
 		"claude-haiku-5-5",
 		"claude",
-		[]byte(`{"model":"client-model","messages":[{"role":"user","content":"hi"}],"temperature":0.7,"top_p":0.9,"top_k":40}`),
+		[]byte(claudeSamplingBody),
 		nil,
-		catalog.SamplingSupport{},
+		catalog.SamplingSupport{Temperature: &no, TopP: &no, TopK: &no},
 	)
 	if eErr != nil {
 		t.Fatalf("BuildRequestWithSampling: %v", eErr)
@@ -42,6 +45,19 @@ func TestBuildRequestClaudeDropsUnsupportedSampling(t *testing.T) {
 	for _, key := range []string{"temperature", "top_p", "top_k"} {
 		if _, ok := m[key]; ok {
 			t.Errorf("%s must be dropped for unsupported model", key)
+		}
+	}
+}
+
+func TestBuildRequestClaudeForwardsUndeclaredSampling(t *testing.T) {
+	out, eErr := BuildRequestWithSampling("claude-haiku-5-5", "claude", []byte(claudeSamplingBody), nil, catalog.SamplingSupport{})
+	if eErr != nil {
+		t.Fatalf("BuildRequestWithSampling: %v", eErr)
+	}
+	m := decodeReq(t, out)
+	for _, key := range []string{"temperature", "top_p", "top_k"} {
+		if _, ok := m[key]; !ok {
+			t.Errorf("%s must be forwarded when the catalog does not declare it", key)
 		}
 	}
 }

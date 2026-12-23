@@ -27,13 +27,13 @@ import (
 var EndpointPath = catalog.RouteResponses.EndpointPath()
 
 func removeUnsupportedResponsesSampling(raw map[string]json.RawMessage, sampling catalog.SamplingSupport) {
-	if !sampling.Temperature {
+	if !sampling.AllowsTemperature() {
 		delete(raw, "temperature")
 	}
-	if !sampling.TopP {
+	if !sampling.AllowsTopP() {
 		delete(raw, "top_p")
 	}
-	if !sampling.TopK {
+	if !sampling.AllowsTopK() {
 		delete(raw, "top_k")
 	}
 }
@@ -66,11 +66,7 @@ func rewriteResponsesWithSampling(upstreamModel string, sourceBody []byte, sampl
 // Unknown formats are ClassUnsupported; malformed input is
 // ClassTranslation; messages are descriptive and redacted.
 func BuildRequest(upstreamModel string, sourceFormat string, sourceBody []byte, ts *pluginapi.ThinkingSupport, tools ...*shared.ResponseTools) ([]byte, *errclass.Error) {
-	return BuildRequestWithSampling(upstreamModel, sourceFormat, sourceBody, ts, catalog.SamplingSupport{
-		Temperature: true,
-		TopP:        true,
-		TopK:        true,
-	}, tools...)
+	return BuildRequestWithSampling(upstreamModel, sourceFormat, sourceBody, ts, catalog.SamplingSupport{}, tools...)
 }
 
 // BuildRequestWithSampling applies catalog-declared sampling capabilities.
@@ -349,10 +345,10 @@ func fromChatCompletions(upstreamModel string, body []byte, ts *pluginapi.Thinki
 		TopP:              nil,
 		ParallelToolCalls: src.ParallelToolCalls,
 	}
-	if sampling.Temperature {
+	if sampling.AllowsTemperature() {
 		req.Temperature = src.Temperature
 	}
-	if sampling.TopP {
+	if sampling.AllowsTopP() {
 		req.TopP = src.TopP
 	}
 	kind, tcName, eErr := shared.DecodeToolChoice(src.ToolChoice)
@@ -511,10 +507,10 @@ func fromClaudeMessages(upstreamModel string, body []byte, ts *pluginapi.Thinkin
 		Temperature:     nil,
 		TopP:            nil,
 	}
-	if sampling.Temperature {
+	if sampling.AllowsTemperature() {
 		req.Temperature = src.Temperature
 	}
-	if sampling.TopP {
+	if sampling.AllowsTopP() {
 		req.TopP = src.TopP
 	}
 	req.ToolChoice = respToolChoice(src.ToolChoiceKind, src.ToolChoiceName)
