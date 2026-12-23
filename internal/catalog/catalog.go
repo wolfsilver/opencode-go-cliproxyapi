@@ -106,6 +106,7 @@ type HostClient interface {
 type rawModel struct {
 	ID               string          `json:"id"`
 	DisplayName      string          `json:"display_name"`
+	Name             string          `json:"name"`
 	ContextLength    int64           `json:"context_length"`
 	MaxOutputTokens  int64           `json:"max_output_tokens"`
 	InputModes       []string        `json:"input_modes"`
@@ -116,8 +117,8 @@ type rawModel struct {
 	Capabilities     rawCapabilities `json:"capabilities"`
 	// Current OpenCode Go metadata nests limits and modalities. Kept raw so
 	// one malformed object is diagnosed instead of failing the catalog.
-	Limit      json.RawMessage `json:"limit"`
-	Modalities json.RawMessage `json:"modalities"`
+	Limit          json.RawMessage `json:"limit"`
+	Modalities     json.RawMessage `json:"modalities"`
 	RecommendedAPI json.RawMessage `json:"recommended_api"`
 }
 
@@ -327,6 +328,9 @@ func (m *Manager) swap(entries []rawModel, extraWarns ...string) {
 		meta, metaWarns := nativeMetadata(e)
 		warns = append(warns, metaWarns...)
 		display := e.DisplayName
+		if display == "" {
+			display = e.Name
+		}
 		if display == "" {
 			display = e.ID
 		}

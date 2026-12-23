@@ -62,6 +62,13 @@ func TestNativeNestedMetadata(t *testing.T) {
 		}
 	}
 
+	if got := findModel(t, models, "glm-5.3").DisplayName; got != "GLM-5.3" {
+		t.Errorf("name must back display name when display_name is absent, got %q", got)
+	}
+	if got := findModel(t, models, "kimi-k3").DisplayName; got != "kimi-k3" {
+		t.Errorf("display name must fall back to id, got %q", got)
+	}
+
 	glm := findModel(t, models, "glm-5.3")
 	if glm.Thinking != nil {
 		t.Errorf("capabilities.reasoning must not synthesize thinking support: %+v", glm.Thinking)

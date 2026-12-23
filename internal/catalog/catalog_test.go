@@ -111,7 +111,7 @@ func TestRefreshSuccess(t *testing.T) {
 		{"id":"gpt-5.6-luna"},
 		{"id":"glm-5.2","recommended_api":"chat-completions"},
 		{"id":"minimax-m3","recommended_api":"messages"},
-		{"id":"claude-haiku-5-5"}
+		{"id":"claude-haiku-5-5","recommended_api":"messages"}
 	]}`
 	cfg := testCfg()
 	cfg.RouteOverrides = map[string]config.RouteOverride{
