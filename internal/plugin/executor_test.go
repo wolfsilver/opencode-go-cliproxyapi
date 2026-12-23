@@ -1272,14 +1272,57 @@ func TestExecutorIdentifierAndCountTokens(t *testing.T) {
 	if !env.OK || !strings.Contains(string(env.Result), `"identifier":"opencode-go"`) {
 		t.Fatalf("identifier envelope = %s", resp)
 	}
-	resp, err = m.HandleCall("executor.count_tokens", nil)
+
+	validBody := []byte(`{"model":"deepseek-v4.1-flash","system":"You are helpful","messages":[{"role":"user","content":"foo"}],"tools":[{"name":"Skill","description":"Execute a skill","input_schema":{"type":"object","properties":{"skill":{"type":"string"}},"required":["skill"]}}]}`)
+	countRequest, _ := json.Marshal(executorRequest{ExecutorRequest: pluginapi.ExecutorRequest{
+		Model: "deepseek-v4.1-flash", SourceFormat: "claude", OriginalRequest: validBody,
+	}})
+	resp, err = m.HandleCall(pluginabi.MethodExecutorCountTokens, countRequest)
 	if err != nil {
 		t.Fatalf("count_tokens: %v", err)
 	}
 	env = decodeEnv(t, resp)
-	if env.OK || env.Error == nil || env.Error.Code != string(errclass.ClassUnsupported) {
+	if !env.OK {
 		t.Fatalf("count_tokens envelope = %s", resp)
 	}
+	var countResp pluginapi.ExecutorResponse
+	if err := json.Unmarshal(env.Result, &countResp); err != nil {
+		t.Fatalf("count_tokens response: %v", err)
+	}
+	var countResult struct {
+		InputTokens int64 `json:"input_tokens"`
+	}
+	if err := json.Unmarshal(countResp.Payload, &countResult); err != nil {
+		t.Fatalf("count_tokens payload: %v", err)
+	}
+	if countResult.InputTokens < 1 {
+		t.Fatalf("count_tokens input_tokens = %d, want positive count", countResult.InputTokens)
+	}
+
+	for _, tc := range []struct {
+		name string
+		body []byte
+	}{
+		{name: "empty", body: nil},
+		{name: "malformed json", body: []byte(`{`)},
+		{name: "missing messages", body: []byte(`{"model":"x"}`)},
+		{name: "empty messages", body: []byte(`{"messages":[]}`)},
+	} {
+		t.Run("count_tokens_"+tc.name, func(t *testing.T) {
+			request, _ := json.Marshal(executorRequest{ExecutorRequest: pluginapi.ExecutorRequest{
+				SourceFormat: "claude", OriginalRequest: tc.body,
+			}})
+			response, callErr := m.HandleCall(pluginabi.MethodExecutorCountTokens, request)
+			if callErr != nil {
+				t.Fatalf("count_tokens: %v", callErr)
+			}
+			errorEnv := decodeEnv(t, response)
+			if errorEnv.OK || errorEnv.Error == nil || errorEnv.Error.Code != "invalid_request" {
+				t.Fatalf("count_tokens envelope = %s", response)
+			}
+		})
+	}
+
 	// executor.http_request has no handler either: it must classify as
 	// unsupported (not generic unknown_method), naming the method/endpoint.
 	resp, err = m.HandleCall(pluginabi.MethodExecutorHTTPRequest, nil)

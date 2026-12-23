@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -131,6 +132,195 @@ func (m *Manager) handleExecute(request []byte) ([]byte, error) {
 		return classEnvelope(eErr), nil
 	}
 	return okEnvelope(pluginapi.ExecutorResponse{Payload: converted, Headers: resp.Headers}), nil
+}
+
+// handleCountTokens provides a local compatibility estimate for
+// /v1/messages/count_tokens. It does not call the upstream model.
+func (m *Manager) handleCountTokens(request []byte) ([]byte, error) {
+	var req executorRequest
+	if err := json.Unmarshal(request, &req); err != nil {
+		return ErrEnvelope("invalid_request", "malformed executor count_tokens request body"), nil
+	}
+	body := req.OriginalRequest
+	if len(body) == 0 {
+		body = req.Payload
+	}
+	if len(body) == 0 {
+		return ErrEnvelope("invalid_request", "executor count_tokens request body is empty"), nil
+	}
+
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(body, &root); err != nil || root == nil {
+		return ErrEnvelope("invalid_request", "invalid count_tokens request JSON"), nil
+	}
+	rawMessages, ok := root["messages"]
+	if !ok {
+		return ErrEnvelope("invalid_request", "count_tokens request requires messages"), nil
+	}
+	var messages []json.RawMessage
+	if err := json.Unmarshal(rawMessages, &messages); err != nil || len(messages) == 0 {
+		return ErrEnvelope("invalid_request", "count_tokens request messages must be a non-empty array"), nil
+	}
+
+	segments := make([]string, 0, len(messages)*2)
+	if rawSystem, exists := root["system"]; exists {
+		appendCountTokenSystem(&segments, rawSystem)
+	}
+	for _, rawMessage := range messages {
+		var message map[string]json.RawMessage
+		if err := json.Unmarshal(rawMessage, &message); err != nil {
+			return ErrEnvelope("invalid_request", "count_tokens message must be a JSON object"), nil
+		}
+		var role string
+		if rawRole, exists := message["role"]; exists {
+			_ = json.Unmarshal(rawRole, &role)
+		}
+		if role != "user" && role != "assistant" {
+			return ErrEnvelope("invalid_request", "count_tokens message role must be user or assistant"), nil
+		}
+		rawContent, exists := message["content"]
+		if !exists {
+			return ErrEnvelope("invalid_request", "count_tokens message requires content"), nil
+		}
+		if errMessage := appendCountTokenContent(&segments, rawContent); errMessage != "" {
+			return ErrEnvelope("invalid_request", errMessage), nil
+		}
+	}
+	if rawTools, exists := root["tools"]; exists {
+		var tools []map[string]json.RawMessage
+		if err := json.Unmarshal(rawTools, &tools); err != nil {
+			return ErrEnvelope("invalid_request", "count_tokens tools must be an array"), nil
+		}
+		for _, tool := range tools {
+			if rawName, exists := tool["name"]; exists {
+				var name string
+				if json.Unmarshal(rawName, &name) == nil {
+					segments = append(segments, name)
+				}
+			}
+			if rawDescription, exists := tool["description"]; exists {
+				var description string
+				if json.Unmarshal(rawDescription, &description) == nil {
+					segments = append(segments, description)
+				}
+			}
+			if rawSchema, exists := tool["input_schema"]; exists {
+				var schema any
+				if json.Unmarshal(rawSchema, &schema) == nil {
+					if compact, err := json.Marshal(schema); err == nil {
+						segments = append(segments, string(compact))
+					}
+				}
+			}
+		}
+	}
+
+	count := estimateCountTokenSegments(segments)
+	payload, _ := json.Marshal(map[string]int64{"input_tokens": count})
+	return okEnvelope(pluginapi.ExecutorResponse{Payload: payload}), nil
+}
+
+func appendCountTokenSystem(segments *[]string, raw json.RawMessage) {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		*segments = append(*segments, text)
+		return
+	}
+	var blocks []map[string]json.RawMessage
+	if json.Unmarshal(raw, &blocks) == nil {
+		for _, block := range blocks {
+			if rawText, exists := block["text"]; exists {
+				var text string
+				if json.Unmarshal(rawText, &text) == nil {
+					*segments = append(*segments, text)
+				}
+			}
+		}
+	}
+}
+
+func appendCountTokenContent(segments *[]string, raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		*segments = append(*segments, text)
+		return ""
+	}
+
+	var blocks []json.RawMessage
+	if err := json.Unmarshal(raw, &blocks); err != nil {
+		return "count_tokens message content must be a string or array"
+	}
+	for _, rawBlock := range blocks {
+		var block map[string]json.RawMessage
+		if err := json.Unmarshal(rawBlock, &block); err != nil {
+			return "count_tokens content blocks must be objects"
+		}
+		var blockType string
+		_ = json.Unmarshal(block["type"], &blockType)
+		if blockType == "" {
+			return "count_tokens content blocks must have a non-empty type"
+		}
+		switch blockType {
+		case "text":
+			if rawText, exists := block["text"]; exists {
+				var text string
+				if json.Unmarshal(rawText, &text) == nil {
+					*segments = append(*segments, text)
+				}
+			}
+		case "tool_use":
+			if rawName, exists := block["name"]; exists {
+				var name string
+				if json.Unmarshal(rawName, &name) == nil {
+					*segments = append(*segments, name)
+				}
+			}
+			if rawInput, exists := block["input"]; exists {
+				var input any
+				if json.Unmarshal(rawInput, &input) == nil {
+					if compact, err := json.Marshal(input); err == nil {
+						*segments = append(*segments, string(compact))
+					}
+				}
+			}
+		case "tool_result":
+			if rawResult, exists := block["content"]; exists {
+				if errMessage := appendCountTokenContent(segments, rawResult); errMessage != "" {
+					return errMessage
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func estimateCountTokenSegments(segments []string) int64 {
+	text := strings.Join(segments, "\n")
+	if text == "" {
+		return 0
+	}
+	asciiCount := 0
+	cjkCount := 0
+	otherCount := 0
+	for _, r := range text {
+		if r < 128 {
+			asciiCount++
+			continue
+		}
+		if unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) ||
+			unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r) {
+			cjkCount++
+		} else {
+			otherCount++
+		}
+	}
+	count := (asciiCount + 3) / 4
+	count += cjkCount
+	count += (otherCount + 1) / 2
+	if count < 1 {
+		return 1
+	}
+	return int64(count)
 }
 
 func buildUpstreamRequest(route catalog.Route, upstreamModel, sourceFormat string, sourceBody []byte, ts *pluginapi.ThinkingSupport, sampling catalog.SamplingSupport, tools ...*shared.ResponseTools) ([]byte, *errclass.Error) {
